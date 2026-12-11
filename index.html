@@ -73,6 +73,7 @@
   .sec p { margin: 0 0 8px; }
   input[type=password] { font: inherit; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px;
     background: var(--bg); color: var(--text); width: 100%; }
+  .vh { position: absolute !important; width: 1px; height: 1px; opacity: 0; overflow: hidden; pointer-events: none; }
   .empty { color: var(--muted); text-align: center; padding: 16px 0 4px; }
 </style>
 </head>
@@ -137,10 +138,11 @@
 
     <div id="lockedView" class="hidden">
       <p>🔒 History is locked.</p>
-      <div class="save" style="margin-top:0">
-        <input type="password" id="unlockPw" placeholder="Master password" autocomplete="current-password">
-        <button class="primary" id="unlockBtn">Unlock</button>
-      </div>
+      <form class="save" style="margin-top:0" id="unlockForm" method="post" action="#">
+        <input type="text" name="username" autocomplete="username" value="Password Generator" readonly tabindex="-1" aria-hidden="true" class="vh">
+        <input type="password" id="unlockPw" name="password" placeholder="Master password" autocomplete="current-password">
+        <button class="primary" id="unlockBtn" type="submit">Unlock</button>
+      </form>
       <p class="meta" id="unlockMsg"></p>
       <button class="small danger" id="resetBtn">Forgot password? Erase history</button>
     </div>
@@ -165,13 +167,14 @@
       <div class="sec" id="secBox">
         <p id="secText"></p>
         <div class="hist-actions" id="secActions"></div>
-        <div id="pwForm" class="hidden">
-          <input type="password" id="newPw" placeholder="New master password (8+ characters)" autocomplete="new-password">
-          <input type="password" id="newPw2" placeholder="Repeat it" autocomplete="new-password" style="margin-top:6px">
-          <p class="meta">There is no way to recover a forgotten master password.</p>
-          <div class="hist-actions"><button class="small primary" id="pwSave">Save password</button>
-            <button class="small" id="pwCancel">Cancel</button></div>
-        </div>
+        <form id="pwForm" class="hidden" method="post" action="#">
+          <input type="text" name="username" autocomplete="username" value="Password Generator" readonly tabindex="-1" aria-hidden="true" class="vh">
+          <input type="password" id="newPw" name="new-password" placeholder="New master password (8+ characters)" autocomplete="new-password">
+          <input type="password" id="newPw2" name="confirm-password" placeholder="Repeat it" autocomplete="new-password" style="margin-top:6px">
+          <p class="meta">Your browser or Keychain can save it for you. There is no way to recover a forgotten master password.</p>
+          <div class="hist-actions"><button class="small primary" id="pwSave" type="submit">Save password</button>
+            <button class="small" id="pwCancel" type="button">Cancel</button></div>
+        </form>
       </div>
     </div>
     <p class="meta">History is stored only in this browser on this device — nothing is sent anywhere. Use a backup to move it to another device; with a master password, backups stay encrypted.</p>
@@ -456,19 +459,24 @@
   }
   function openPwForm(mode) { pwMode = mode; $('newPw').value = $('newPw2').value = ''; renderSec(); $('newPw').focus(); }
   $('pwCancel').onclick = () => { pwMode = null; renderSec(); };
-  $('pwSave').onclick = async () => {
+  async function rememberMaster(pass) {
+    // Chrome / Edge / Android: ask the password manager to save it explicitly
+    try { if (window.PasswordCredential) await navigator.credentials.store(new PasswordCredential({ id: 'Password Generator', name: 'Password Generator', password: pass })); } catch {}
+  }
+  $('pwForm').onsubmit = async e => {
+    e.preventDefault();
     const a = $('newPw').value, b = $('newPw2').value;
     if (a.length < 8) return toast('Use at least 8 characters');
     if (a !== b) return toast("Passwords don't match");
     $('pwSave').disabled = true;
     try {
       session = await newSession(a); isProtected = true; locked = false;
+      rememberMaster(a);
       saveHist(); await saving;
       toast(pwMode === 'change' ? 'Master password changed' : 'History is now encrypted');
       pwMode = null; touch(); renderHist();
     } finally { $('pwSave').disabled = false; }
   };
-  $('newPw2').onkeydown = e => { if (e.key === 'Enter') $('pwSave').click(); };
 
   async function unlock() {
     const pass = $('unlockPw').value; if (!pass) return;
@@ -477,13 +485,13 @@
       const blob = load(HIST_KEY, null);
       const { data, key } = await decryptBlob(pass, blob);
       history = data; session = { pass, key, salt: unb64(blob.salt) };
-      locked = false; $('unlockPw').value = ''; $('unlockMsg').textContent = '';
+      locked = false; rememberMaster(pass);
+      setTimeout(() => { $('unlockPw').value = ''; }, 500); $('unlockMsg').textContent = '';
       touch(); renderHist();
     } catch { $('unlockMsg').textContent = 'Wrong password'; }
     finally { $('unlockBtn').disabled = false; }
   }
-  $('unlockBtn').onclick = unlock;
-  $('unlockPw').onkeydown = e => { if (e.key === 'Enter') unlock(); };
+  $('unlockForm').onsubmit = e => { e.preventDefault(); unlock(); };
 
   function lock() {
     if (!isProtected || locked) return;
