@@ -1,0 +1,546 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Password Generator</title>
+<meta name="claude:search" content="A customizable password and passphrase generator with a strength meter. Set length, character types, symbols and exclusions, then save passwords with labels to a searchable history kept in the browser, optionally encrypted with a master password that auto-locks. Clean card layout with light and dark themes; similar to a password manager generator.">
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #fff; --text: #1d2330; --muted: #6b7280;
+    --border: #e3e6eb; --accent: #2f6fed; --accent-ink: #fff; --danger: #d64545;
+    --weak: #e5534b; --fair: #e09b2d; --good: #6bb35a; --strong: #2e9e5b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #111418; --card: #1a1e24; --text: #e7eaee; --muted: #8b93a1;
+      --border: #2a3039; --accent: #5b8cff; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+    background: var(--bg); color: var(--text); }
+  main { max-width: 640px; margin: 0 auto; padding: 20px 16px 60px; }
+  h1 { font-size: 1.4rem; margin: 4px 0 16px; }
+  h2 { font-size: 1.05rem; margin: 0 0 12px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+    padding: 16px; margin-bottom: 16px; }
+  .out { display: flex; gap: 8px; align-items: stretch; }
+  #pw { flex: 1; font: 1.15rem/1.3 ui-monospace, SFMono-Regular, Menlo, monospace;
+    padding: 12px; border: 1px solid var(--border); border-radius: 10px;
+    background: var(--bg); color: var(--text); word-break: break-all; min-height: 50px; }
+  button { font: inherit; border: 1px solid var(--border); background: var(--card);
+    color: var(--text); border-radius: 10px; padding: 10px 14px; cursor: pointer; }
+  button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  button.danger { color: var(--danger); }
+  button.small { padding: 6px 10px; font-size: .85rem; }
+  button:active { transform: scale(.97); }
+  .meter { height: 6px; border-radius: 3px; background: var(--border); margin: 10px 0 4px; overflow: hidden; }
+  .meter > div { height: 100%; width: 0; transition: width .2s, background .2s; }
+  .meta { font-size: .85rem; color: var(--muted); }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; }
+  .row + .row { border-top: 1px solid var(--border); }
+  .row label { flex: 1; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--accent); }
+  input[type=text], input[type=search], input[type=number] {
+    font: inherit; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px;
+    background: var(--bg); color: var(--text); width: 100%; }
+  input[type=number] { width: 80px; text-align: center; }
+  .tabs { display: flex; gap: 6px; margin-bottom: 12px; }
+  .tabs button { flex: 1; }
+  .tabs button.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  .save { display: flex; gap: 8px; margin-top: 12px; }
+  .hist-item { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin-top: 10px; }
+  .hist-top { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+  .hist-label { font-weight: 600; word-break: break-word; }
+  .hist-date { font-size: .78rem; color: var(--muted); white-space: nowrap; }
+  .hist-pw { font-family: ui-monospace, Menlo, monospace; margin: 6px 0; word-break: break-all; }
+  .hist-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+  .toolbar { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+  .hidden { display: none !important; }
+  .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
+    background: var(--text); color: var(--bg); padding: 8px 16px; border-radius: 20px;
+    opacity: 0; transition: opacity .2s; pointer-events: none; font-size: .9rem; }
+  .toast.show { opacity: 1; }
+  .sec { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
+  .sec p { margin: 0 0 8px; }
+  input[type=password] { font: inherit; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px;
+    background: var(--bg); color: var(--text); width: 100%; }
+  .empty { color: var(--muted); text-align: center; padding: 16px 0 4px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>🔐 Password Generator</h1>
+
+  <section class="card">
+    <div class="out">
+      <div id="pw" aria-live="polite"></div>
+      <button id="copy" title="Copy">Copy</button>
+    </div>
+    <div class="meter"><div id="bar"></div></div>
+    <div class="meta" id="strength"></div>
+    <div class="save">
+      <input type="text" id="label" placeholder="Label (e.g. Gmail, Wi-Fi, Netflix)" maxlength="80">
+      <button class="primary" id="saveBtn">Save</button>
+    </div>
+    <div class="toolbar">
+      <button class="primary" id="gen" style="flex:1">↻ Generate</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="tabs">
+      <button id="modePw" class="on">Password</button>
+      <button id="modePp">Passphrase</button>
+    </div>
+
+    <div id="pwOpts">
+      <div class="row">
+        <label for="len">Length</label>
+        <input type="number" id="lenNum" min="4" max="128">
+      </div>
+      <input type="range" id="len" min="4" max="128">
+      <div class="row"><label for="upper">Uppercase (A-Z)</label><input type="checkbox" id="upper"></div>
+      <div class="row"><label for="lower">Lowercase (a-z)</label><input type="checkbox" id="lower"></div>
+      <div class="row"><label for="digits">Numbers (0-9)</label><input type="checkbox" id="digits"></div>
+      <div class="row"><label for="symbols">Symbols</label><input type="checkbox" id="symbols"></div>
+      <div class="row"><input type="text" id="symbolSet" aria-label="Symbol set"></div>
+      <div class="row"><label for="ambig">Avoid look-alikes (0 O o 1 l I |)</label><input type="checkbox" id="ambig"></div>
+      <div class="row"><label for="every">Include at least one of each type</label><input type="checkbox" id="every"></div>
+      <div class="row"><label for="noRepeat">No same character twice in a row</label><input type="checkbox" id="noRepeat"></div>
+      <div class="row"><label for="minDigits">Minimum numbers</label><input type="number" id="minDigits" min="0" max="20"></div>
+      <div class="row"><label for="minSymbols">Minimum symbols</label><input type="number" id="minSymbols" min="0" max="20"></div>
+      <div class="row"><input type="text" id="exclude" placeholder="Exclude these characters…"></div>
+    </div>
+
+    <div id="ppOpts" class="hidden">
+      <div class="row"><label for="words">Number of words</label><input type="number" id="wordsNum" min="2" max="12"></div>
+      <input type="range" id="words" min="2" max="12">
+      <div class="row"><label for="sep">Separator</label><input type="text" id="sep" maxlength="3" style="width:80px;text-align:center"></div>
+      <div class="row"><label for="ppCap">Capitalize words</label><input type="checkbox" id="ppCap"></div>
+      <div class="row"><label for="ppNum">Add a number</label><input type="checkbox" id="ppNum"></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="hist-top"><h2>History <span class="meta" id="count"></span></h2>
+      <div class="hist-actions"><button class="small hidden" id="lockBtn">🔒 Lock</button>
+      <button class="small" id="toggleShow">Show all</button></div></div>
+
+    <div id="lockedView" class="hidden">
+      <p>🔒 History is locked.</p>
+      <div class="save" style="margin-top:0">
+        <input type="password" id="unlockPw" placeholder="Master password" autocomplete="current-password">
+        <button class="primary" id="unlockBtn">Unlock</button>
+      </div>
+      <p class="meta" id="unlockMsg"></p>
+      <button class="small danger" id="resetBtn">Forgot password? Erase history</button>
+    </div>
+
+    <div id="openView">
+      <input type="search" id="search" placeholder="Search labels…">
+      <div id="hist"></div>
+      <div class="toolbar">
+        <button class="small" id="exportBtn">Export</button>
+        <button class="small" id="copyBackupBtn">Copy backup</button>
+        <button class="small" id="importBtn">Import</button>
+        <input type="file" id="importFile" accept="application/json" class="hidden">
+        <button class="small" id="pasteBtn">Paste backup</button>
+        <button class="small danger" id="clearBtn">Clear all</button>
+      </div>
+      <div id="pasteBox" class="hidden" style="margin-top:10px">
+        <textarea id="pasteText" rows="4" placeholder="Paste a backup here…" style="width:100%;font:13px ui-monospace,monospace;padding:10px;border:1px solid var(--border);border-radius:10px;background:var(--bg);color:var(--text)"></textarea>
+        <input type="password" id="backupPw" placeholder="Backup's master password (if it has one)" style="margin-top:6px">
+        <button class="small primary" id="restoreBtn" style="margin-top:6px">Restore</button>
+      </div>
+
+      <div class="sec" id="secBox">
+        <p id="secText"></p>
+        <div class="hist-actions" id="secActions"></div>
+        <div id="pwForm" class="hidden">
+          <input type="password" id="newPw" placeholder="New master password (8+ characters)" autocomplete="new-password">
+          <input type="password" id="newPw2" placeholder="Repeat it" autocomplete="new-password" style="margin-top:6px">
+          <p class="meta">There is no way to recover a forgotten master password.</p>
+          <div class="hist-actions"><button class="small primary" id="pwSave">Save password</button>
+            <button class="small" id="pwCancel">Cancel</button></div>
+        </div>
+      </div>
+    </div>
+    <p class="meta">History is stored only in this browser on this device — nothing is sent anywhere. Use a backup to move it to another device; with a master password, backups stay encrypted.</p>
+  </section>
+</main>
+<div class="toast" id="toast"></div>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const SETTINGS_KEY = 'pwgen.settings', HIST_KEY = 'pwgen.history';
+  const SETS = { upper: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', lower: 'abcdefghijklmnopqrstuvwxyz', digits: '0123456789' };
+  const AMBIG = '0Oo1lI|`\'"';
+  const DEFAULTS = { mode: 'pw', len: 16, upper: true, lower: true, digits: true, symbols: true,
+    symbolSet: '!@#$%^&*()-_=+[]{};:,.?/', ambig: false, every: true, noRepeat: false,
+    minDigits: 1, minSymbols: 1, exclude: '', words: 4, sep: '-', ppCap: true, ppNum: true };
+  const WORDS = ('apple anchor arrow autumn badge bakery banjo beacon berry blanket bonus border breeze bridge bubble ' +
+    'cabin cactus camera candle canyon carpet castle cedar chalk cherry circus cliff cloud cobalt comet copper coral cotton ' +
+    'cricket crystal dagger daisy delta desert diesel dolphin dragon drum eagle ember engine falcon feather fiddle field flint ' +
+    'forest fossil fountain galaxy garden garlic giant ginger glacier globe granite gravel harbor harvest hazel helmet honey ' +
+    'horizon iceberg island ivory jacket jaguar jasmine jelly jungle kettle kingdom kitten ladder lagoon lantern lemon lily ' +
+    'lizard lobster magnet mango maple marble meadow meteor mirror monkey mosaic motor mountain mustard nectar needle noodle ' +
+    'oasis ocean olive onion orbit orchid otter oyster paddle panda parrot pebble pepper piano pickle pilot pirate planet ' +
+    'plaza pocket pony puzzle quartz quiver rabbit radar raven ribbon river rocket saddle salmon satin school shadow shell ' +
+    'silver sketch socket spider spiral sponge spring stamp storm sugar summit sunset tango temple thunder tiger timber ' +
+    'tomato tornado tower trumpet tulip tunnel turtle umbrella valley velvet violin volcano wagon walnut window winter ' +
+    'wizard yogurt zebra zipper').split(' ');
+
+  const load = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v ?? d; } catch { return d; } };
+  const store = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+
+  let S = Object.assign({}, DEFAULTS, load(SETTINGS_KEY, {}));
+  let history = [];
+  let showAll = false, revealed = new Set(), editing = null, confirmDel = null;
+
+  // Unbiased secure random integer in [0, n)
+  function rand(n) {
+    const max = Math.floor(0x100000000 / n) * n, buf = new Uint32Array(1);
+    do crypto.getRandomValues(buf); while (buf[0] >= max);
+    return buf[0] % n;
+  }
+  const pick = s => s[rand(s.length)];
+  function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = rand(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+
+  function cleanSet(s) {
+    let out = [...new Set(s)];
+    if (S.ambig) out = out.filter(c => !AMBIG.includes(c));
+    if (S.exclude) out = out.filter(c => !S.exclude.includes(c));
+    return out.join('');
+  }
+
+  function genPassword() {
+    const groups = [];
+    if (S.upper) groups.push({ k: 'upper', s: cleanSet(SETS.upper) });
+    if (S.lower) groups.push({ k: 'lower', s: cleanSet(SETS.lower) });
+    if (S.digits) groups.push({ k: 'digits', s: cleanSet(SETS.digits) });
+    if (S.symbols) groups.push({ k: 'symbols', s: cleanSet(S.symbolSet) });
+    const active = groups.filter(g => g.s.length);
+    if (!active.length) return { pw: '', pool: 0 };
+    const all = active.map(g => g.s).join('');
+    const req = [];
+    const dg = active.find(g => g.k === 'digits'), sy = active.find(g => g.k === 'symbols');
+    if (dg) for (let i = 0; i < S.minDigits; i++) req.push(pick(dg.s));
+    if (sy) for (let i = 0; i < S.minSymbols; i++) req.push(pick(sy.s));
+    if (S.every) for (const g of active) if (!req.some(c => g.s.includes(c))) req.push(pick(g.s));
+    const chars = req.slice(0, S.len);
+    while (chars.length < S.len) chars.push(pick(all));
+    shuffle(chars);
+    if (S.noRepeat && new Set(all).size > 1) {
+      for (let i = 1; i < chars.length; i++) {
+        let tries = 0;
+        while (chars[i] === chars[i - 1] && tries++ < 50) chars[i] = pick(all);
+      }
+    }
+    return { pw: chars.join(''), bits: S.len * Math.log2(new Set(all).size) };
+  }
+
+  function genPassphrase() {
+    const w = [];
+    for (let i = 0; i < S.words; i++) {
+      let x = pick(WORDS);
+      if (S.ppCap) x = x[0].toUpperCase() + x.slice(1);
+      w.push(x);
+    }
+    let bits = S.words * Math.log2(WORDS.length);
+    if (S.ppNum) { const i = rand(w.length); w[i] += rand(100); bits += Math.log2(100 * S.words); }
+    return { pw: w.join(S.sep), bits };
+  }
+
+  function strength(bits) {
+    if (!bits) return ['', 0, 'var(--border)'];
+    if (bits < 40) return ['Weak', 25, 'var(--weak)'];
+    if (bits < 60) return ['Fair', 50, 'var(--fair)'];
+    if (bits < 80) return ['Good', 75, 'var(--good)'];
+    return ['Strong', 100, 'var(--strong)'];
+  }
+
+  let current = '';
+  function generate() {
+    const { pw, bits } = S.mode === 'pw' ? genPassword() : genPassphrase();
+    current = pw;
+    $('pw').textContent = pw || 'Pick at least one character type';
+    const [name, pct, color] = strength(bits);
+    $('bar').style.width = pct + '%'; $('bar').style.background = color;
+    $('strength').textContent = pw ? `${name} · ~${Math.round(bits)} bits · ${pw.length} characters` : '';
+  }
+
+  // ---- settings UI ----
+  const checks = ['upper', 'lower', 'digits', 'symbols', 'ambig', 'every', 'noRepeat', 'ppCap', 'ppNum'];
+  function syncUI() {
+    $('len').value = $('lenNum').value = S.len;
+    $('words').value = $('wordsNum').value = S.words;
+    checks.forEach(k => $(k).checked = S[k]);
+    ['symbolSet', 'exclude', 'sep', 'minDigits', 'minSymbols'].forEach(k => $(k).value = S[k]);
+    $('symbolSet').disabled = !S.symbols;
+    $('modePw').classList.toggle('on', S.mode === 'pw');
+    $('modePp').classList.toggle('on', S.mode === 'pp');
+    $('pwOpts').classList.toggle('hidden', S.mode !== 'pw');
+    $('ppOpts').classList.toggle('hidden', S.mode !== 'pp');
+  }
+  function update(patch) { Object.assign(S, patch); store(SETTINGS_KEY, S); syncUI(); generate(); }
+  const clamp = (v, a, b) => Math.min(b, Math.max(a, parseInt(v, 10) || a));
+
+  $('len').oninput = e => update({ len: +e.target.value });
+  $('lenNum').onchange = e => update({ len: clamp(e.target.value, 4, 128) });
+  $('words').oninput = e => update({ words: +e.target.value });
+  $('wordsNum').onchange = e => update({ words: clamp(e.target.value, 2, 12) });
+  checks.forEach(k => $(k).onchange = e => update({ [k]: e.target.checked }));
+  $('symbolSet').oninput = e => update({ symbolSet: e.target.value });
+  $('exclude').oninput = e => update({ exclude: e.target.value });
+  $('sep').oninput = e => update({ sep: e.target.value });
+  $('minDigits').onchange = e => update({ minDigits: clamp(e.target.value, 0, 20) });
+  $('minSymbols').onchange = e => update({ minSymbols: clamp(e.target.value, 0, 20) });
+  $('modePw').onclick = () => update({ mode: 'pw' });
+  $('modePp').onclick = () => update({ mode: 'pp' });
+  $('gen').onclick = generate;
+
+  // ---- clipboard / toast ----
+  let tt;
+  function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('show'), 1500); }
+  async function copy(text) {
+    try { await navigator.clipboard.writeText(text); }
+    catch { const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); }
+    toast('Copied');
+  }
+  $('copy').onclick = () => current && copy(current);
+
+  // ---- encryption (PBKDF2 + AES-GCM 256) ----
+  const te = new TextEncoder(), td = new TextDecoder();
+  const b64 = u8 => { let b = ''; for (const x of u8) b += String.fromCharCode(x); return btoa(b); };
+  const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+  const ITER = 310000;
+  async function deriveKey(pass, salt) {
+    const base = await crypto.subtle.importKey('raw', te.encode(pass), 'PBKDF2', false, ['deriveKey']);
+    return crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: ITER, hash: 'SHA-256' },
+      base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  }
+  async function encryptData(sess, data) {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, sess.key, te.encode(JSON.stringify(data))));
+    return { enc: 1, iter: ITER, salt: b64(sess.salt), iv: b64(iv), ct: b64(ct) };
+  }
+  async function decryptBlob(pass, blob) {
+    const key = await deriveKey(pass, unb64(blob.salt));
+    const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(blob.iv) }, key, unb64(blob.ct));
+    return { data: JSON.parse(td.decode(pt)), key };
+  }
+  async function newSession(pass) {
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    return { pass, salt, key: await deriveKey(pass, salt) };
+  }
+
+  // ---- history state ----
+  const raw = load(HIST_KEY, []);
+  let isProtected = !!(raw && raw.enc);
+  let locked = isProtected, session = null;
+  history = isProtected ? [] : (Array.isArray(raw) ? raw : []);
+
+  let saving = Promise.resolve();
+  function saveHist() {
+    if (!isProtected) { store(HIST_KEY, history); return; }
+    if (!session) return;
+    const snap = history.slice(), sess = session;
+    saving = saving.then(() => encryptData(sess, snap)).then(b => store(HIST_KEY, b)).catch(() => toast('Could not save'));
+  }
+
+  const esc = s => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const mask = s => '•'.repeat(Math.min(s.length, 24));
+
+  $('saveBtn').onclick = () => {
+    if (!current) return;
+    if (locked) { toast('Unlock history to save'); $('unlockPw').focus(); return; }
+    const label = $('label').value.trim() || 'Untitled';
+    history.unshift({ id: Date.now().toString(36) + rand(1e6).toString(36), label, pw: current, at: Date.now() });
+    saveHist(); $('label').value = ''; renderHist(); toast('Saved');
+  };
+  $('label').onkeydown = e => { if (e.key === 'Enter') $('saveBtn').click(); };
+
+  function renderHist() {
+    $('lockedView').classList.toggle('hidden', !locked);
+    $('openView').classList.toggle('hidden', locked);
+    $('toggleShow').classList.toggle('hidden', locked);
+    $('lockBtn').classList.toggle('hidden', !isProtected || locked);
+    $('count').textContent = !locked && history.length ? `(${history.length})` : '';
+    if (locked) return;
+    renderSec();
+    const q = $('search').value.trim().toLowerCase();
+    const list = history.filter(h => !q || h.label.toLowerCase().includes(q));
+    $('toggleShow').textContent = showAll ? 'Hide all' : 'Show all';
+    if (!list.length) { $('hist').innerHTML = `<div class="empty">${history.length ? 'No matches' : 'No saved passwords yet'}</div>`; return; }
+    $('hist').innerHTML = list.map(h => {
+      const vis = showAll || revealed.has(h.id);
+      return `<div class="hist-item" data-id="${h.id}">
+        <div class="hist-top">${editing === h.id
+          ? `<input type="text" class="rename" value="${esc(h.label)}" maxlength="80">`
+          : `<span class="hist-label">${esc(h.label)}</span>`}
+          <span class="hist-date">${new Date(h.at).toLocaleString()}</span></div>
+        <div class="hist-pw">${esc(vis ? h.pw : mask(h.pw))}</div>
+        <div class="hist-actions">
+          <button class="small" data-a="copy">Copy</button>
+          <button class="small" data-a="show">${vis ? 'Hide' : 'Show'}</button>
+          <button class="small" data-a="edit">${editing === h.id ? 'Done' : 'Rename'}</button>
+          <button class="small danger" data-a="del">${confirmDel === h.id ? 'Tap again to delete' : 'Delete'}</button>
+        </div></div>`;
+    }).join('');
+    const ri = $('hist').querySelector('.rename');
+    if (ri) { ri.focus(); ri.select(); ri.onkeydown = e => { if (e.key === 'Enter') finishRename(); if (e.key === 'Escape') { editing = null; renderHist(); } }; }
+  }
+  function finishRename() {
+    const ri = $('hist').querySelector('.rename'), h = history.find(x => x.id === editing);
+    if (ri && h) { h.label = ri.value.trim() || 'Untitled'; saveHist(); }
+    editing = null; renderHist();
+  }
+  $('hist').onclick = e => {
+    const b = e.target.closest('button'); if (!b) return;
+    const id = b.closest('.hist-item').dataset.id, h = history.find(x => x.id === id); if (!h) return;
+    const a = b.dataset.a;
+    if (a !== 'del') confirmDel = null;
+    if (a === 'copy') copy(h.pw);
+    if (a === 'show') { revealed.has(id) ? revealed.delete(id) : revealed.add(id); renderHist(); }
+    if (a === 'edit') { if (editing === id) finishRename(); else { editing = id; renderHist(); } }
+    if (a === 'del') {
+      if (confirmDel === id) { history = history.filter(x => x.id !== id); confirmDel = null; saveHist(); toast('Deleted'); }
+      else confirmDel = id;
+      renderHist();
+    }
+  };
+  $('search').oninput = renderHist;
+  $('toggleShow').onclick = () => { showAll = !showAll; revealed.clear(); renderHist(); };
+
+  function twoTap(btn, label, confirmLabel, action) {
+    let armed = false, t;
+    btn.onclick = () => {
+      if (!armed) { armed = true; btn.textContent = confirmLabel; t = setTimeout(() => { armed = false; btn.textContent = label; }, 3000); return; }
+      clearTimeout(t); armed = false; btn.textContent = label; action();
+    };
+  }
+  twoTap($('clearBtn'), 'Clear all', 'Tap again to delete ALL', () => {
+    if (!history.length) return;
+    history = []; saveHist(); renderHist(); toast('History cleared');
+  });
+
+  // ---- master password ----
+  let pwMode = null; // 'set' | 'change'
+  function renderSec() {
+    $('secText').textContent = isProtected
+      ? '🔒 Protected with a master password. Locks automatically after 5 minutes of inactivity.'
+      : '⚠️ Not protected — anyone using this browser could read your saved passwords.';
+    const acts = $('secActions');
+    acts.classList.toggle('hidden', !!pwMode);
+    $('pwForm').classList.toggle('hidden', !pwMode);
+    if (pwMode) return;
+    acts.innerHTML = isProtected
+      ? '<button class="small" id="chgPw">Change master password</button><button class="small danger" id="rmPw">Remove master password</button>'
+      : '<button class="small primary" id="setPw">Set master password</button>';
+    if (isProtected) {
+      $('chgPw').onclick = () => openPwForm('change');
+      twoTap($('rmPw'), 'Remove master password', 'Tap again — history will be unencrypted', () => {
+        isProtected = false; session = null; store(HIST_KEY, history); renderHist(); toast('Master password removed');
+      });
+    } else $('setPw').onclick = () => openPwForm('set');
+  }
+  function openPwForm(mode) { pwMode = mode; $('newPw').value = $('newPw2').value = ''; renderSec(); $('newPw').focus(); }
+  $('pwCancel').onclick = () => { pwMode = null; renderSec(); };
+  $('pwSave').onclick = async () => {
+    const a = $('newPw').value, b = $('newPw2').value;
+    if (a.length < 8) return toast('Use at least 8 characters');
+    if (a !== b) return toast("Passwords don't match");
+    $('pwSave').disabled = true;
+    try {
+      session = await newSession(a); isProtected = true; locked = false;
+      saveHist(); await saving;
+      toast(pwMode === 'change' ? 'Master password changed' : 'History is now encrypted');
+      pwMode = null; touch(); renderHist();
+    } finally { $('pwSave').disabled = false; }
+  };
+  $('newPw2').onkeydown = e => { if (e.key === 'Enter') $('pwSave').click(); };
+
+  async function unlock() {
+    const pass = $('unlockPw').value; if (!pass) return;
+    $('unlockBtn').disabled = true; $('unlockMsg').textContent = 'Unlocking…';
+    try {
+      const blob = load(HIST_KEY, null);
+      const { data, key } = await decryptBlob(pass, blob);
+      history = data; session = { pass, key, salt: unb64(blob.salt) };
+      locked = false; $('unlockPw').value = ''; $('unlockMsg').textContent = '';
+      touch(); renderHist();
+    } catch { $('unlockMsg').textContent = 'Wrong password'; }
+    finally { $('unlockBtn').disabled = false; }
+  }
+  $('unlockBtn').onclick = unlock;
+  $('unlockPw').onkeydown = e => { if (e.key === 'Enter') unlock(); };
+
+  function lock() {
+    if (!isProtected || locked) return;
+    session = null; history = []; locked = true; showAll = false;
+    revealed.clear(); editing = confirmDel = null; pwMode = null;
+    $('search').value = ''; $('pasteText').value = ''; $('backupPw').value = '';
+    renderHist();
+  }
+  $('lockBtn').onclick = () => { lock(); toast('Locked'); };
+  twoTap($('resetBtn'), 'Forgot password? Erase history', 'Tap again — this deletes all saved passwords', () => {
+    try { localStorage.removeItem(HIST_KEY); } catch {}
+    isProtected = locked = false; session = null; history = []; renderHist(); toast('History erased');
+  });
+
+  // auto-lock after 5 minutes without activity
+  const IDLE = 5 * 60 * 1000;
+  let lastActive = Date.now();
+  const touch = () => { lastActive = Date.now(); };
+  ['pointerdown', 'keydown', 'scroll'].forEach(ev => addEventListener(ev, touch, { passive: true }));
+  const idleCheck = () => { if (!locked && isProtected && Date.now() - lastActive > IDLE) lock(); };
+  setInterval(idleCheck, 15000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) idleCheck(); });
+
+  // ---- backups ----
+  const backupText = () => isProtected ? JSON.stringify(load(HIST_KEY, null)) : JSON.stringify(history, null, 2);
+  $('exportBtn').onclick = () => {
+    const blob = new Blob([backupText()], { type: 'application/json' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+    a.download = `passwords-${new Date().toISOString().slice(0, 10)}.json`; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+  $('copyBackupBtn').onclick = () => history.length ? copy(backupText()) : toast('Nothing to back up');
+  $('importBtn').onclick = () => $('importFile').click();
+  $('importFile').onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    await importData(await f.text());
+    e.target.value = '';
+  };
+  $('pasteBtn').onclick = () => $('pasteBox').classList.toggle('hidden');
+  $('restoreBtn').onclick = async () => {
+    if (await importData($('pasteText').value)) { $('pasteText').value = $('backupPw').value = ''; $('pasteBox').classList.add('hidden'); }
+  };
+  async function importData(text) {
+    let data;
+    try { data = JSON.parse(text); } catch { toast('Invalid backup'); return false; }
+    if (data && data.enc) {
+      const tries = [$('backupPw').value, session && session.pass].filter(Boolean);
+      let ok = false;
+      for (const p of tries) { try { data = (await decryptBlob(p, data)).data; ok = true; break; } catch {} }
+      if (!ok) {
+        $('pasteBox').classList.remove('hidden');
+        toast(tries.length ? 'Wrong backup password' : 'Encrypted backup — enter its password');
+        $('backupPw').focus(); return false;
+      }
+    }
+    if (!Array.isArray(data)) { toast('Invalid backup'); return false; }
+    const ids = new Set(history.map(h => h.id));
+    const add = data.filter(h => h && typeof h.pw === 'string' && !ids.has(h.id))
+      .map(h => ({ id: h.id || Date.now().toString(36) + rand(1e6).toString(36), label: String(h.label || 'Untitled'), pw: h.pw, at: +h.at || Date.now() }));
+    history = [...add, ...history].sort((a, b) => b.at - a.at); saveHist(); renderHist(); toast(`Imported ${add.length}`);
+    return true;
+  }
+
+  syncUI(); generate(); renderHist();
+})();
+</script>
+</body>
+</html>
